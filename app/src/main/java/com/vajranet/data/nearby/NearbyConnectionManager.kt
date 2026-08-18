@@ -62,7 +62,7 @@ class NearbyConnectionManager private constructor(
     companion object {
         private const val TAG = "VajraNearby"
         private const val SERVICE_ID = "com.vajranet.offline.SERVICE_ID"
-        private const val BACKEND_URL = "https://vajranet-backend.onrender.com/api/v1/sos"
+        private const val BACKEND_URL = "https://vajranet-backoffice.onrender.com/api/v1/sos"
         private val STRATEGY = Strategy.P2P_CLUSTER
 
         @Volatile

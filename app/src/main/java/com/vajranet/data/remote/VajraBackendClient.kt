@@ -23,7 +23,7 @@ class VajraBackendClient {
 
     companion object {
         private const val TAG = "VajraBackendClient"
-        private const val BASE_URL = "https://vajranet-backend.onrender.com/api/v1"
+        private const val BASE_URL = "https://vajranet-backoffice.onrender.com/api/v1"
     }
 
     /**

@@ -332,7 +332,7 @@ From: ${if (userName.isNotBlank()) userName else "Citizen"}
 Urgency: CRITICAL
 GPS: $lat, $lon
 Map: https://maps.google.com/?q=$lat,$lon
-Link: https://vajranet-backend.onrender.com/api/v1/sos/$messageId
+Link: https://vajranet-backoffice.onrender.com/api/v1/sos/$messageId
 Notes: Immediate disaster dispatch requested.
             """.trimIndent()
 
