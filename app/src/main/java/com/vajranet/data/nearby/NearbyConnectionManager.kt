@@ -17,7 +17,6 @@ import com.google.android.gms.nearby.connection.PayloadCallback
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
 import com.vajranet.data.local.SessionManager
-import com.vajranet.utils.VajraIdGenerator
 import com.vajranet.data.model.ConnectionState
 import com.vajranet.data.model.DeliveryStatus
 import com.vajranet.data.model.MessageType
@@ -26,6 +25,8 @@ import com.vajranet.data.model.NearbyMessage
 import com.vajranet.data.model.NearbyMessagePayload
 import com.vajranet.data.model.SosStage
 import com.vajranet.data.model.SosTrackingState
+import com.vajranet.data.model.VictimNetworkStatus
+import com.vajranet.data.system.BatteryMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,15 +41,22 @@ import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
 
+data class ParsedPeerInfo(
+    val userId: String,
+    val displayName: String,
+    val batteryPercentage: Int,
+    val networkStatus: VictimNetworkStatus
+)
+
 class NearbyConnectionManager private constructor(
     private val context: Context,
-    val networkMonitor: NetworkMonitor
+    val networkMonitor: NetworkMonitor,
+    val batteryMonitor: BatteryMonitor = BatteryMonitor(context.applicationContext)
 ) {
 
     companion object {
@@ -68,12 +76,42 @@ class NearbyConnectionManager private constructor(
                 ).also { instance = it }
             }
         }
+
+        fun parseEndpointName(rawName: String): ParsedPeerInfo {
+            return try {
+                if (rawName.contains("|")) {
+                    val parts = rawName.split("|")
+                    val userId = parts.getOrNull(0)?.trim() ?: rawName
+                    val battery = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 100
+                    val netStatus = try {
+                        VictimNetworkStatus.valueOf(parts.getOrNull(2)?.trim() ?: "NO_CELLULAR_NO_INTERNET")
+                    } catch (e: Exception) {
+                        VictimNetworkStatus.NO_CELLULAR_NO_INTERNET
+                    }
+                    val dispName = parts.getOrNull(3)?.trim()?.ifBlank { null } ?: userId
+                    ParsedPeerInfo(userId, dispName, battery, netStatus)
+                } else {
+                    ParsedPeerInfo(rawName, rawName, 100, VictimNetworkStatus.NO_CELLULAR_NO_INTERNET)
+                }
+            } catch (e: Exception) {
+                ParsedPeerInfo(rawName, rawName, 100, VictimNetworkStatus.NO_CELLULAR_NO_INTERNET)
+            }
+        }
     }
 
     private val sessionManager = SessionManager(context.applicationContext)
 
     val localDeviceName: String
         get() = sessionManager.getUserId()
+
+    fun getAdvertisingEndpointName(): String {
+        val userId = sessionManager.getUserId()
+        val battery = batteryMonitor.readCurrentBatteryPercentage()
+        val netStatus = networkMonitor.victimNetworkStatus.value.name
+        val name = sessionManager.getUserProfile().name.take(20)
+        return "$userId|$battery|$netStatus|$name"
+    }
+
     private val connectionsClient: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -144,56 +182,60 @@ class NearbyConnectionManager private constructor(
 
     private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-            val peerName = info.endpointName
-            if (peerName.equals(localDeviceName, ignoreCase = true) || peerName.contains(localDeviceName, ignoreCase = true)) {
+            val rawName = info.endpointName
+            val peerInfo = parseEndpointName(rawName)
+
+            if (peerInfo.userId.equals(localDeviceName, ignoreCase = true) || rawName.contains(localDeviceName, ignoreCase = true)) {
                 return
             }
 
-            Log.d(TAG, "Discovered peer: $endpointId ($peerName)")
-            endpointNames[endpointId] = peerName
+            Log.d(TAG, "Discovered peer: $endpointId -> ${peerInfo.displayName} (Battery: ${peerInfo.batteryPercentage}%, Net: ${peerInfo.networkStatus})")
+            endpointNames[endpointId] = peerInfo.displayName
 
+            val isAlreadyConnected = connectedEndpoints.contains(endpointId)
             val newDevice = NearbyDevice(
                 endpointId = endpointId,
-                name = peerName,
-                isConnecting = false,
-                isConnected = false
+                name = peerInfo.displayName,
+                isConnecting = pendingConnections.contains(endpointId),
+                isConnected = isAlreadyConnected,
+                batteryPercentage = peerInfo.batteryPercentage,
+                networkStatus = peerInfo.networkStatus
             )
+
             val currentList = _discoveredDevices.value.filterNot { it.endpointId == endpointId }
             _discoveredDevices.value = currentList + newDevice
 
-            if (_connectionState.value == ConnectionState.SEARCHING || _connectionState.value == ConnectionState.DISCONNECTED) {
-                _connectionState.value = ConnectionState.DEVICE_FOUND
+            if (_connectionState.value == ConnectionState.SEARCHING || _connectionState.value == ConnectionState.DISCONNECTED || _connectionState.value == ConnectionState.IDLE) {
+                _connectionState.value = if (isAlreadyConnected) ConnectionState.CONNECTED else ConnectionState.DEVICE_FOUND
             }
 
-            // Deterministic Role Tie-Breaker (Eliminates connection thrashing)
-            if (!connectedEndpoints.contains(endpointId) && !pendingConnections.contains(endpointId)) {
+            // Automatic handshake initiator with mutual fallback
+            if (!isAlreadyConnected && !pendingConnections.contains(endpointId)) {
                 val now = System.currentTimeMillis()
                 val lastAttempt = lastAttemptTimes[endpointId]
-                if (lastAttempt != null && (now - lastAttempt) < 8000) {
-                    return
-                }
-
-                val shouldInitiate = if (peerName.isNotBlank()) {
-                    localDeviceName.compareTo(peerName) > 0
-                } else {
-                    localDeviceName.hashCode() % 2 == 0
-                }
-
-                if (shouldInitiate) {
-                    try {
-                        pendingConnections.add(endpointId)
-                        lastAttemptTimes[endpointId] = now
-                        Log.i(TAG, "Deterministic Initiator: connecting to $endpointId ($peerName)")
-                        connectionsClient.requestConnection(localDeviceName, endpointId, connectionLifecycleCallback)
-                            .addOnFailureListener { e ->
-                                pendingConnections.remove(endpointId)
-                                Log.w(TAG, "Connection failed to $endpointId: ${e.message}")
+                if (lastAttempt == null || (now - lastAttempt) > 4000) {
+                    // Tie-breaker by hash so one side initiates first, but doesn't block manual connection
+                    val shouldAutoInitiate = localDeviceName.compareTo(peerInfo.userId) > 0
+                    if (shouldAutoInitiate) {
+                        try {
+                            pendingConnections.add(endpointId)
+                            lastAttemptTimes[endpointId] = now
+                            _discoveredDevices.value = _discoveredDevices.value.map {
+                                if (it.endpointId == endpointId) it.copy(isConnecting = true) else it
                             }
-                    } catch (e: Exception) {
-                        pendingConnections.remove(endpointId)
+                            Log.i(TAG, "Auto-Initiator: requesting connection to $endpointId (${peerInfo.displayName})")
+                            connectionsClient.requestConnection(getAdvertisingEndpointName(), endpointId, connectionLifecycleCallback)
+                                .addOnFailureListener { e ->
+                                    pendingConnections.remove(endpointId)
+                                    _discoveredDevices.value = _discoveredDevices.value.map {
+                                        if (it.endpointId == endpointId) it.copy(isConnecting = false) else it
+                                    }
+                                    Log.w(TAG, "Auto connection failed to $endpointId: ${e.message}")
+                                }
+                        } catch (e: Exception) {
+                            pendingConnections.remove(endpointId)
+                        }
                     }
-                } else {
-                    Log.i(TAG, "Deterministic Listener: awaiting handshake from $peerName")
                 }
             }
         }
@@ -211,30 +253,56 @@ class NearbyConnectionManager private constructor(
 
     private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
-            val peerName = info.endpointName
-            endpointNames[endpointId] = peerName
-            Log.i(TAG, "Connection initiated by: $endpointId ($peerName). Auto-accepting.")
+            val rawName = info.endpointName
+            val peerInfo = parseEndpointName(rawName)
+            endpointNames[endpointId] = peerInfo.displayName
+            Log.i(TAG, "Connection initiated by: $endpointId (${peerInfo.displayName}). Auto-accepting.")
+            
             _connectionState.value = ConnectionState.CONNECTING
             _discoveredDevices.value = _discoveredDevices.value.map {
-                if (it.endpointId == endpointId) it.copy(isConnecting = true) else it
+                if (it.endpointId == endpointId) it.copy(
+                    isConnecting = true,
+                    name = peerInfo.displayName,
+                    batteryPercentage = peerInfo.batteryPercentage,
+                    networkStatus = peerInfo.networkStatus
+                ) else it
             }
             connectionsClient.acceptConnection(endpointId, payloadCallback)
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "Accept connection failed for $endpointId: ${e.message}")
+                }
         }
 
         override fun onConnectionResult(endpointId: String, resolution: ConnectionResolution) {
             pendingConnections.remove(endpointId)
-            val peerName = endpointNames[endpointId] ?: _discoveredDevices.value.find { it.endpointId == endpointId }?.name
-                ?: "Node ${endpointId.takeLast(4)}"
+            val statusCode = resolution.status.statusCode
+            val isSuccess = statusCode == ConnectionsStatusCodes.STATUS_OK ||
+                            statusCode == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT
 
-            if (resolution.status.statusCode == ConnectionsStatusCodes.STATUS_OK) {
+            val existing = _discoveredDevices.value.find { it.endpointId == endpointId }
+            val peerName = endpointNames[endpointId] ?: existing?.name ?: "Node ${endpointId.takeLast(4)}"
+            val peerBattery = existing?.batteryPercentage ?: 100
+            val peerNet = existing?.networkStatus ?: VictimNetworkStatus.NO_CELLULAR_NO_INTERNET
+
+            if (isSuccess) {
                 connectedEndpoints.add(endpointId)
-                val connected = NearbyDevice(endpointId, peerName, isConnecting = false, isConnected = true)
+                val connected = NearbyDevice(
+                    endpointId = endpointId,
+                    name = peerName,
+                    isConnecting = false,
+                    isConnected = true,
+                    batteryPercentage = peerBattery,
+                    networkStatus = peerNet
+                )
                 _connectedDevice.value = connected
                 _connectionState.value = ConnectionState.CONNECTED
                 _discoveredDevices.value = _discoveredDevices.value.map {
                     if (it.endpointId == endpointId) it.copy(isConnecting = false, isConnected = true) else it
                 }
-                Log.i(TAG, "✅ Connected to $peerName. Total active mesh links: ${connectedEndpoints.size}")
+                Log.i(TAG, "✅ Connected to $peerName ($endpointId). Total active mesh links: ${connectedEndpoints.size}")
+
+                // Send immediate handshake telemetry
+                sendTelemetryHeartbeat(endpointId)
 
                 // Epidemic DTN: Flush buffered un-acknowledged SOS packets to this new peer
                 if (bufferedPackets.isNotEmpty()) {
@@ -246,10 +314,15 @@ class NearbyConnectionManager private constructor(
                     }
                 }
             } else {
+                Log.w(TAG, "Connection result failed for $endpointId: status $statusCode")
                 connectedEndpoints.remove(endpointId)
                 lastAttemptTimes[endpointId] = System.currentTimeMillis()
                 _discoveredDevices.value = _discoveredDevices.value.map {
                     if (it.endpointId == endpointId) it.copy(isConnecting = false, isConnected = false) else it
+                }
+                if (connectedEndpoints.isEmpty()) {
+                    _connectedDevice.value = null
+                    _connectionState.value = if (_discoveredDevices.value.isNotEmpty()) ConnectionState.DEVICE_FOUND else ConnectionState.SEARCHING
                 }
             }
         }
@@ -261,9 +334,13 @@ class NearbyConnectionManager private constructor(
             endpointNames.remove(endpointId)
             lastAttemptTimes[endpointId] = System.currentTimeMillis()
 
+            _discoveredDevices.value = _discoveredDevices.value.map {
+                if (it.endpointId == endpointId) it.copy(isConnecting = false, isConnected = false) else it
+            }
+
             if (connectedEndpoints.isEmpty()) {
                 _connectedDevice.value = null
-                _connectionState.value = ConnectionState.DISCONNECTED
+                _connectionState.value = if (_discoveredDevices.value.isNotEmpty()) ConnectionState.DEVICE_FOUND else ConnectionState.DISCONNECTED
             }
         }
     }
@@ -277,6 +354,22 @@ class NearbyConnectionManager private constructor(
                 try {
                     val jsonStr = String(bytes, StandardCharsets.UTF_8)
                     val msgPayload = jsonFormatter.decodeFromString<NearbyMessagePayload>(jsonStr)
+
+                    // Update sender device telemetry if present in payload
+                    if (msgPayload.senderBattery != null || msgPayload.senderNetworkStatus != null) {
+                        val newBattery = msgPayload.senderBattery ?: 100
+                        val newNet = try {
+                            VictimNetworkStatus.valueOf(msgPayload.senderNetworkStatus ?: "NO_CELLULAR_NO_INTERNET")
+                        } catch (e: Exception) {
+                            VictimNetworkStatus.NO_CELLULAR_NO_INTERNET
+                        }
+                        _discoveredDevices.value = _discoveredDevices.value.map {
+                            if (it.endpointId == endpointId) it.copy(batteryPercentage = newBattery, networkStatus = newNet) else it
+                        }
+                        if (_connectedDevice.value?.endpointId == endpointId) {
+                            _connectedDevice.value = _connectedDevice.value?.copy(batteryPercentage = newBattery, networkStatus = newNet)
+                        }
+                    }
 
                     if (processedMessageIds.contains(msgPayload.id)) return
                     processedMessageIds.add(msgPayload.id)
@@ -302,7 +395,13 @@ class NearbyConnectionManager private constructor(
                         return
                     }
 
-                    // 2. Add to chat messages
+                    // 2. HEARTBEAT / TELEMETRY Handling
+                    if (msgPayload.type == MessageType.HEARTBEAT) {
+                        Log.d(TAG, "Received HEARTBEAT from ${msgPayload.senderName} (Battery: ${msgPayload.senderBattery}%)")
+                        return
+                    }
+
+                    // 3. Add to chat messages
                     val incomingMsg = NearbyMessage(
                         id = msgPayload.id,
                         senderId = msgPayload.senderId,
@@ -316,7 +415,7 @@ class NearbyConnectionManager private constructor(
                     _messages.value = _messages.value + incomingMsg
                     _receivedMessageCount.value += 1
 
-                    // 3. Autonomous Cloud Gateway Relay (If this device has Internet)
+                    // 4. Autonomous Cloud Gateway Relay (If this device has Internet)
                     if (msgPayload.type == MessageType.SOS) {
                         val isOnline = networkMonitor.isInternetAvailable.value
                         if (isOnline) {
@@ -360,12 +459,13 @@ class NearbyConnectionManager private constructor(
     }
 
     fun startAdvertisingAndDiscovery() {
-        Log.i(TAG, "Starting advertising and discovery as: $localDeviceName")
+        val advertisingName = getAdvertisingEndpointName()
+        Log.i(TAG, "Starting advertising and discovery as: $advertisingName")
         stopAdvertisingAndDiscovery()
         _connectionState.value = ConnectionState.SEARCHING
 
         val advOptions = AdvertisingOptions.Builder().setStrategy(STRATEGY).build()
-        connectionsClient.startAdvertising(localDeviceName, SERVICE_ID, connectionLifecycleCallback, advOptions)
+        connectionsClient.startAdvertising(advertisingName, SERVICE_ID, connectionLifecycleCallback, advOptions)
             .addOnSuccessListener { Log.d(TAG, "Advertising started successfully.") }
             .addOnFailureListener { e ->
                 Log.e(TAG, "Failed to start advertising", e)
@@ -388,17 +488,25 @@ class NearbyConnectionManager private constructor(
     }
 
     fun connectToDevice(device: NearbyDevice) {
+        val advertisingName = getAdvertisingEndpointName()
+        pendingConnections.add(device.endpointId)
+        lastAttemptTimes[device.endpointId] = System.currentTimeMillis()
+
         _connectionState.value = ConnectionState.CONNECTING
         _discoveredDevices.value = _discoveredDevices.value.map {
             if (it.endpointId == device.endpointId) it.copy(isConnecting = true) else it
         }
 
-        connectionsClient.requestConnection(localDeviceName, device.endpointId, connectionLifecycleCallback)
+        Log.i(TAG, "Manual user connection requested to ${device.endpointId} (${device.name})")
+        connectionsClient.requestConnection(advertisingName, device.endpointId, connectionLifecycleCallback)
             .addOnFailureListener { e ->
                 Log.e(TAG, "Failed to request connection to ${device.endpointId}", e)
-                _connectionState.value = ConnectionState.ERROR
+                pendingConnections.remove(device.endpointId)
                 _discoveredDevices.value = _discoveredDevices.value.map {
                     if (it.endpointId == device.endpointId) it.copy(isConnecting = false) else it
+                }
+                if (connectedEndpoints.isEmpty()) {
+                    _connectionState.value = ConnectionState.DEVICE_FOUND
                 }
             }
     }
@@ -408,6 +516,8 @@ class NearbyConnectionManager private constructor(
             connectionsClient.stopAllEndpoints()
             connectedEndpoints.clear()
             endpointNames.clear()
+            pendingConnections.clear()
+            lastAttemptTimes.clear()
             _connectedDevice.value = null
             _connectionState.value = ConnectionState.DISCONNECTED
         } catch (e: Exception) {
@@ -422,6 +532,20 @@ class NearbyConnectionManager private constructor(
         startAdvertisingAndDiscovery()
     }
 
+    private fun sendTelemetryHeartbeat(endpointId: String) {
+        val payloadObj = NearbyMessagePayload(
+            id = "HB-${UUID.randomUUID()}",
+            senderId = localDeviceName,
+            senderName = sessionManager.getUserProfile().name,
+            type = MessageType.HEARTBEAT,
+            content = "PING",
+            timestamp = System.currentTimeMillis(),
+            senderBattery = batteryMonitor.readCurrentBatteryPercentage(),
+            senderNetworkStatus = networkMonitor.victimNetworkStatus.value.name
+        )
+        sendPayloadToEndpoint(endpointId, payloadObj)
+    }
+
     fun sendMessage(content: String, type: MessageType = MessageType.TEXT) {
         val msgId = UUID.randomUUID().toString()
         val timestamp = System.currentTimeMillis()
@@ -429,16 +553,18 @@ class NearbyConnectionManager private constructor(
         val payloadObj = NearbyMessagePayload(
             id = msgId,
             senderId = localDeviceName,
-            senderName = localDeviceName,
+            senderName = sessionManager.getUserProfile().name.ifBlank { localDeviceName },
             type = type,
             content = content,
-            timestamp = timestamp
+            timestamp = timestamp,
+            senderBattery = batteryMonitor.readCurrentBatteryPercentage(),
+            senderNetworkStatus = networkMonitor.victimNetworkStatus.value.name
         )
 
         val localMsg = NearbyMessage(
             id = msgId,
             senderId = localDeviceName,
-            senderName = localDeviceName,
+            senderName = sessionManager.getUserProfile().name.ifBlank { localDeviceName },
             type = type,
             content = content,
             timestamp = timestamp,
@@ -499,14 +625,16 @@ class NearbyConnectionManager private constructor(
         val payloadObj = NearbyMessagePayload(
             id = msgId,
             senderId = localDeviceName,
-            senderName = localDeviceName,
+            senderName = sessionManager.getUserProfile().name.ifBlank { localDeviceName },
             type = MessageType.SOS,
             content = text,
             timestamp = System.currentTimeMillis(),
             hops = 0,
             maxHops = 5,
             latitude = lat,
-            longitude = lon
+            longitude = lon,
+            senderBattery = batteryMonitor.readCurrentBatteryPercentage(),
+            senderNetworkStatus = networkMonitor.victimNetworkStatus.value.name
         )
 
         bufferedPackets.add(payloadObj)
@@ -514,7 +642,7 @@ class NearbyConnectionManager private constructor(
         val localMsg = NearbyMessage(
             id = msgId,
             senderId = localDeviceName,
-            senderName = localDeviceName,
+            senderName = sessionManager.getUserProfile().name.ifBlank { localDeviceName },
             type = MessageType.SOS,
             content = text,
             timestamp = System.currentTimeMillis(),
@@ -576,13 +704,15 @@ class NearbyConnectionManager private constructor(
         val ackPayload = NearbyMessagePayload(
             id = "ACK-${System.currentTimeMillis()}-${Random.nextInt(100, 999)}",
             senderId = localDeviceName,
-            senderName = localDeviceName,
+            senderName = sessionManager.getUserProfile().name.ifBlank { localDeviceName },
             type = MessageType.GATEWAY_ACK,
             content = "CONFIRMED_DELIVERED_TO_BACKEND",
             timestamp = System.currentTimeMillis(),
             refId = refMsgId,
             hops = 0,
-            maxHops = 5
+            maxHops = 5,
+            senderBattery = batteryMonitor.readCurrentBatteryPercentage(),
+            senderNetworkStatus = networkMonitor.victimNetworkStatus.value.name
         )
         try {
             val jsonStr = jsonFormatter.encodeToString(ackPayload)

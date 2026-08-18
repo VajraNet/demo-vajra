@@ -14,5 +14,7 @@ data class NearbyMessagePayload(
     val maxHops: Int = 5,
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val refId: String? = null
+    val refId: String? = null,
+    val senderBattery: Int? = null,
+    val senderNetworkStatus: String? = null
 )

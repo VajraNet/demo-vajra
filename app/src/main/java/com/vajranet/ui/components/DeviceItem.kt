@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +52,12 @@ fun DeviceItem(
         VictimNetworkStatus.INTERNET_CONNECTED -> Triple(StatusGreen, "Internet Gateway", Icons.Default.Language)
         VictimNetworkStatus.CELLULAR_NO_INTERNET -> Triple(StatusAmber, "Cellular (No Internet)", Icons.Default.SignalCellularConnectedNoInternet0Bar)
         VictimNetworkStatus.NO_CELLULAR_NO_INTERNET -> Triple(PrimaryRed, "Offline Mesh", Icons.Default.WifiOff)
+    }
+
+    val batColor = when {
+        device.batteryPercentage <= 20 -> PrimaryRed
+        device.batteryPercentage <= 50 -> StatusAmber
+        else -> StatusGreen
     }
 
     CardContainer(modifier = modifier) {
@@ -103,7 +110,7 @@ fun DeviceItem(
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Chat Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Chat Now", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                     device.isConnecting -> {
@@ -130,7 +137,7 @@ fun DeviceItem(
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryRed),
                             modifier = Modifier.height(32.dp)
                         ) {
-                            Text("Connect", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Connect", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }
@@ -155,9 +162,9 @@ fun DeviceItem(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.BatteryFull, contentDescription = null, tint = StatusGreen, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Default.BatteryFull, contentDescription = null, tint = batColor, modifier = Modifier.size(13.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("${device.batteryPercentage}%", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${device.batteryPercentage}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
