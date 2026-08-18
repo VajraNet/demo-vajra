@@ -141,11 +141,13 @@ class VajraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Live Real-Time Auto-Polling loop (every 6 seconds) for new SOS, incidents, announcements, and shelters
+        // Bandwidth-optimized auto-polling loop (every 35 seconds) when internet is active
         viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
-                refreshAllBackendData()
-                delay(6000)
+                if (networkMonitor.isInternetAvailable.value) {
+                    refreshAllBackendData()
+                }
+                delay(35000)
             }
         }
     }
