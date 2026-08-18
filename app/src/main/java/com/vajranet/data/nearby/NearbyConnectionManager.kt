@@ -1,0 +1,645 @@
+package com.vajranet.data.nearby
+
+import android.content.Context
+import android.util.Log
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionsClient
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
+import com.google.android.gms.nearby.connection.DiscoveryOptions
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.Strategy
+import com.vajranet.data.local.SessionManager
+import com.vajranet.utils.VajraIdGenerator
+import com.vajranet.data.model.ConnectionState
+import com.vajranet.data.model.DeliveryStatus
+import com.vajranet.data.model.MessageType
+import com.vajranet.data.model.NearbyDevice
+import com.vajranet.data.model.NearbyMessage
+import com.vajranet.data.model.NearbyMessagePayload
+import com.vajranet.data.model.SosStage
+import com.vajranet.data.model.SosTrackingState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.random.Random
+
+class NearbyConnectionManager private constructor(
+    private val context: Context,
+    val networkMonitor: NetworkMonitor
+) {
+
+    companion object {
+        private const val TAG = "VajraNearby"
+        private const val SERVICE_ID = "com.vajranet.offline.SERVICE_ID"
+        private const val BACKEND_URL = "https://vajranet-backend.onrender.com/api/v1/sos"
+        private val STRATEGY = Strategy.P2P_CLUSTER
+
+        @Volatile
+        private var instance: NearbyConnectionManager? = null
+
+        fun getInstance(context: Context): NearbyConnectionManager {
+            return instance ?: synchronized(this) {
+                instance ?: NearbyConnectionManager(
+                    context.applicationContext,
+                    NetworkMonitor(context.applicationContext)
+                ).also { instance = it }
+            }
+        }
+    }
+
+    private val sessionManager = SessionManager(context.applicationContext)
+
+    val localDeviceName: String
+        get() = sessionManager.getUserId()
+    private val connectionsClient: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
+    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _connectionState = MutableStateFlow(ConnectionState.IDLE)
+    val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+
+    private val _discoveredDevices = MutableStateFlow<List<NearbyDevice>>(emptyList())
+    val discoveredDevices: StateFlow<List<NearbyDevice>> = _discoveredDevices.asStateFlow()
+
+    private val _connectedDevice = MutableStateFlow<NearbyDevice?>(null)
+    val connectedDevice: StateFlow<NearbyDevice?> = _connectedDevice.asStateFlow()
+
+    val connectedEndpoints: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    val endpointNames = ConcurrentHashMap<String, String>()
+    private val pendingConnections: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val lastAttemptTimes = ConcurrentHashMap<String, Long>()
+
+    private val _messages = MutableStateFlow<List<NearbyMessage>>(emptyList())
+    val messages: StateFlow<List<NearbyMessage>> = _messages.asStateFlow()
+
+    private val _sentMessageCount = MutableStateFlow(0)
+    val sentMessageCount: StateFlow<Int> = _sentMessageCount.asStateFlow()
+
+    private val _receivedMessageCount = MutableStateFlow(0)
+    val receivedMessageCount: StateFlow<Int> = _receivedMessageCount.asStateFlow()
+
+    private val _totalBytesTransferred = MutableStateFlow(0L)
+    val totalBytesTransferred: StateFlow<Long> = _totalBytesTransferred.asStateFlow()
+
+    private val _sosTrackingState = MutableStateFlow(SosTrackingState())
+    val sosTrackingState: StateFlow<SosTrackingState> = _sosTrackingState.asStateFlow()
+
+    private val processedMessageIds = ConcurrentHashMap.newKeySet<String>()
+    // Epidemic DTN packet buffer (Relays to newly connected peers)
+    private val bufferedPackets = CopyOnWriteArrayList<NearbyMessagePayload>()
+
+    private val jsonFormatter = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    init {
+        // Monitor internet changes: if internet returns and we have buffered/pending SOS packets, immediately flush to cloud!
+        coroutineScope.launch {
+            networkMonitor.isInternetAvailable.collect { isOnline ->
+                if (isOnline && bufferedPackets.isNotEmpty()) {
+                    Log.i(TAG, "🌐 INTERNET DETECTED: Flushing ${bufferedPackets.size} buffered offline packets to Cloud Backend...")
+                    val packetsToSync = bufferedPackets.toList()
+                    for (packet in packetsToSync) {
+                        if (packet.type == MessageType.SOS) {
+                            val success = postSosToBackendInternal(
+                                msgId = packet.id,
+                                message = packet.content,
+                                lat = packet.latitude ?: 12.9716,
+                                lon = packet.longitude ?: 77.5946,
+                                originDeviceId = packet.senderId
+                            )
+                            if (success) {
+                                bufferedPackets.remove(packet)
+                                broadcastGatewayAck(packet.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            val peerName = info.endpointName
+            if (peerName.equals(localDeviceName, ignoreCase = true) || peerName.contains(localDeviceName, ignoreCase = true)) {
+                return
+            }
+
+            Log.d(TAG, "Discovered peer: $endpointId ($peerName)")
+            endpointNames[endpointId] = peerName
+
+            val newDevice = NearbyDevice(
+                endpointId = endpointId,
+                name = peerName,
+                isConnecting = false,
+                isConnected = false
+            )
+            val currentList = _discoveredDevices.value.filterNot { it.endpointId == endpointId }
+            _discoveredDevices.value = currentList + newDevice
+
+            if (_connectionState.value == ConnectionState.SEARCHING || _connectionState.value == ConnectionState.DISCONNECTED) {
+                _connectionState.value = ConnectionState.DEVICE_FOUND
+            }
+
+            // Deterministic Role Tie-Breaker (Eliminates connection thrashing)
+            if (!connectedEndpoints.contains(endpointId) && !pendingConnections.contains(endpointId)) {
+                val now = System.currentTimeMillis()
+                val lastAttempt = lastAttemptTimes[endpointId]
+                if (lastAttempt != null && (now - lastAttempt) < 8000) {
+                    return
+                }
+
+                val shouldInitiate = if (peerName.isNotBlank()) {
+                    localDeviceName.compareTo(peerName) > 0
+                } else {
+                    localDeviceName.hashCode() % 2 == 0
+                }
+
+                if (shouldInitiate) {
+                    try {
+                        pendingConnections.add(endpointId)
+                        lastAttemptTimes[endpointId] = now
+                        Log.i(TAG, "Deterministic Initiator: connecting to $endpointId ($peerName)")
+                        connectionsClient.requestConnection(localDeviceName, endpointId, connectionLifecycleCallback)
+                            .addOnFailureListener { e ->
+                                pendingConnections.remove(endpointId)
+                                Log.w(TAG, "Connection failed to $endpointId: ${e.message}")
+                            }
+                    } catch (e: Exception) {
+                        pendingConnections.remove(endpointId)
+                    }
+                } else {
+                    Log.i(TAG, "Deterministic Listener: awaiting handshake from $peerName")
+                }
+            }
+        }
+
+        override fun onEndpointLost(endpointId: String) {
+            Log.d(TAG, "Lost endpoint: $endpointId")
+            endpointNames.remove(endpointId)
+            pendingConnections.remove(endpointId)
+            _discoveredDevices.value = _discoveredDevices.value.filterNot { it.endpointId == endpointId }
+            if (_discoveredDevices.value.isEmpty() && _connectionState.value == ConnectionState.DEVICE_FOUND) {
+                _connectionState.value = ConnectionState.SEARCHING
+            }
+        }
+    }
+
+    private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
+            val peerName = info.endpointName
+            endpointNames[endpointId] = peerName
+            Log.i(TAG, "Connection initiated by: $endpointId ($peerName). Auto-accepting.")
+            _connectionState.value = ConnectionState.CONNECTING
+            _discoveredDevices.value = _discoveredDevices.value.map {
+                if (it.endpointId == endpointId) it.copy(isConnecting = true) else it
+            }
+            connectionsClient.acceptConnection(endpointId, payloadCallback)
+        }
+
+        override fun onConnectionResult(endpointId: String, resolution: ConnectionResolution) {
+            pendingConnections.remove(endpointId)
+            val peerName = endpointNames[endpointId] ?: _discoveredDevices.value.find { it.endpointId == endpointId }?.name
+                ?: "Node ${endpointId.takeLast(4)}"
+
+            if (resolution.status.statusCode == ConnectionsStatusCodes.STATUS_OK) {
+                connectedEndpoints.add(endpointId)
+                val connected = NearbyDevice(endpointId, peerName, isConnecting = false, isConnected = true)
+                _connectedDevice.value = connected
+                _connectionState.value = ConnectionState.CONNECTED
+                _discoveredDevices.value = _discoveredDevices.value.map {
+                    if (it.endpointId == endpointId) it.copy(isConnecting = false, isConnected = true) else it
+                }
+                Log.i(TAG, "✅ Connected to $peerName. Total active mesh links: ${connectedEndpoints.size}")
+
+                // Epidemic DTN: Flush buffered un-acknowledged SOS packets to this new peer
+                if (bufferedPackets.isNotEmpty()) {
+                    coroutineScope.launch {
+                        for (packet in bufferedPackets) {
+                            val forwardPayload = packet.copy(hops = packet.hops + 1)
+                            sendPayloadToEndpoint(endpointId, forwardPayload)
+                        }
+                    }
+                }
+            } else {
+                connectedEndpoints.remove(endpointId)
+                lastAttemptTimes[endpointId] = System.currentTimeMillis()
+                _discoveredDevices.value = _discoveredDevices.value.map {
+                    if (it.endpointId == endpointId) it.copy(isConnecting = false, isConnected = false) else it
+                }
+            }
+        }
+
+        override fun onDisconnected(endpointId: String) {
+            Log.i(TAG, "Disconnected from $endpointId")
+            connectedEndpoints.remove(endpointId)
+            pendingConnections.remove(endpointId)
+            endpointNames.remove(endpointId)
+            lastAttemptTimes[endpointId] = System.currentTimeMillis()
+
+            if (connectedEndpoints.isEmpty()) {
+                _connectedDevice.value = null
+                _connectionState.value = ConnectionState.DISCONNECTED
+            }
+        }
+    }
+
+    private val payloadCallback = object : PayloadCallback() {
+        override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            if (payload.type == Payload.Type.BYTES && payload.asBytes() != null) {
+                val bytes = payload.asBytes()!!
+                _totalBytesTransferred.value += bytes.size
+
+                try {
+                    val jsonStr = String(bytes, StandardCharsets.UTF_8)
+                    val msgPayload = jsonFormatter.decodeFromString<NearbyMessagePayload>(jsonStr)
+
+                    if (processedMessageIds.contains(msgPayload.id)) return
+                    processedMessageIds.add(msgPayload.id)
+
+                    // 1. GATEWAY_ACK Handling (Multi-Hop Reverse Propagation)
+                    if (msgPayload.type == MessageType.GATEWAY_ACK) {
+                        val activeSos = _sosTrackingState.value
+                        if (activeSos.messageId == msgPayload.refId || (activeSos.stage != SosStage.IDLE && activeSos.stage != SosStage.OFFICIALS_ACKNOWLEDGED)) {
+                            _sosTrackingState.value = activeSos.copy(
+                                stage = SosStage.OFFICIALS_ACKNOWLEDGED,
+                                gatewayNodeName = msgPayload.senderName,
+                                statusDetail = "✅ Delivered to Disaster Backend & Dashboard via Gateway ${msgPayload.senderName}!"
+                            )
+                            Log.i(TAG, "🎉 VICTIM SOS CONFIRMED DELIVERED BY GATEWAY: ${msgPayload.senderName}")
+                        }
+
+                        // Forward GATEWAY_ACK across mesh to make sure the original victim receives it
+                        if (msgPayload.hops < msgPayload.maxHops) {
+                            coroutineScope.launch {
+                                forwardPacket(msgPayload, endpointId)
+                            }
+                        }
+                        return
+                    }
+
+                    // 2. Add to chat messages
+                    val incomingMsg = NearbyMessage(
+                        id = msgPayload.id,
+                        senderId = msgPayload.senderId,
+                        senderName = msgPayload.senderName,
+                        type = msgPayload.type,
+                        content = msgPayload.content,
+                        timestamp = msgPayload.timestamp,
+                        isMine = false,
+                        status = DeliveryStatus.DELIVERED
+                    )
+                    _messages.value = _messages.value + incomingMsg
+                    _receivedMessageCount.value += 1
+
+                    // 3. Autonomous Cloud Gateway Relay (If this device has Internet)
+                    if (msgPayload.type == MessageType.SOS) {
+                        val isOnline = networkMonitor.isInternetAvailable.value
+                        if (isOnline) {
+                            Log.i(TAG, "⚡ AUTONOMOUS GATEWAY TRIGGERED: Relaying peer SOS [${msgPayload.id}] to Cloud Backend...")
+                            coroutineScope.launch {
+                                val success = postSosToBackendInternal(
+                                    msgId = msgPayload.id,
+                                    message = msgPayload.content,
+                                    lat = msgPayload.latitude ?: 12.9716,
+                                    lon = msgPayload.longitude ?: 77.5946,
+                                    originDeviceId = msgPayload.senderId
+                                )
+                                if (success) {
+                                    // Send GATEWAY_ACK back through mesh to all connected nodes
+                                    broadcastGatewayAck(msgPayload.id)
+                                } else {
+                                    // Keep in buffer for retry
+                                    bufferedPackets.add(msgPayload)
+                                }
+                            }
+                        } else {
+                            // Buffer for future internet connection
+                            bufferedPackets.add(msgPayload)
+
+                            // Multi-hop Forwarding to other connected peers
+                            if (msgPayload.hops < msgPayload.maxHops) {
+                                coroutineScope.launch {
+                                    forwardPacket(msgPayload, endpointId)
+                                }
+                            }
+                        }
+                    }
+
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to parse incoming payload JSON", e)
+                }
+            }
+        }
+
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {}
+    }
+
+    fun startAdvertisingAndDiscovery() {
+        Log.i(TAG, "Starting advertising and discovery as: $localDeviceName")
+        stopAdvertisingAndDiscovery()
+        _connectionState.value = ConnectionState.SEARCHING
+
+        val advOptions = AdvertisingOptions.Builder().setStrategy(STRATEGY).build()
+        connectionsClient.startAdvertising(localDeviceName, SERVICE_ID, connectionLifecycleCallback, advOptions)
+            .addOnSuccessListener { Log.d(TAG, "Advertising started successfully.") }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "Failed to start advertising", e)
+                _connectionState.value = ConnectionState.ERROR
+            }
+
+        val discOptions = DiscoveryOptions.Builder().setStrategy(STRATEGY).build()
+        connectionsClient.startDiscovery(SERVICE_ID, endpointDiscoveryCallback, discOptions)
+            .addOnSuccessListener { Log.d(TAG, "Discovery started successfully.") }
+            .addOnFailureListener { e -> Log.e(TAG, "Failed to start discovery", e) }
+    }
+
+    fun stopAdvertisingAndDiscovery() {
+        try {
+            connectionsClient.stopAdvertising()
+            connectionsClient.stopDiscovery()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping advertising/discovery", e)
+        }
+    }
+
+    fun connectToDevice(device: NearbyDevice) {
+        _connectionState.value = ConnectionState.CONNECTING
+        _discoveredDevices.value = _discoveredDevices.value.map {
+            if (it.endpointId == device.endpointId) it.copy(isConnecting = true) else it
+        }
+
+        connectionsClient.requestConnection(localDeviceName, device.endpointId, connectionLifecycleCallback)
+            .addOnFailureListener { e ->
+                Log.e(TAG, "Failed to request connection to ${device.endpointId}", e)
+                _connectionState.value = ConnectionState.ERROR
+                _discoveredDevices.value = _discoveredDevices.value.map {
+                    if (it.endpointId == device.endpointId) it.copy(isConnecting = false) else it
+                }
+            }
+    }
+
+    fun disconnect() {
+        try {
+            connectionsClient.stopAllEndpoints()
+            connectedEndpoints.clear()
+            endpointNames.clear()
+            _connectedDevice.value = null
+            _connectionState.value = ConnectionState.DISCONNECTED
+        } catch (e: Exception) {
+            Log.e(TAG, "Error disconnecting", e)
+        }
+    }
+
+    fun resetAndRescan() {
+        disconnect()
+        _discoveredDevices.value = emptyList()
+        _messages.value = emptyList()
+        startAdvertisingAndDiscovery()
+    }
+
+    fun sendMessage(content: String, type: MessageType = MessageType.TEXT) {
+        val msgId = UUID.randomUUID().toString()
+        val timestamp = System.currentTimeMillis()
+
+        val payloadObj = NearbyMessagePayload(
+            id = msgId,
+            senderId = localDeviceName,
+            senderName = localDeviceName,
+            type = type,
+            content = content,
+            timestamp = timestamp
+        )
+
+        val localMsg = NearbyMessage(
+            id = msgId,
+            senderId = localDeviceName,
+            senderName = localDeviceName,
+            type = type,
+            content = content,
+            timestamp = timestamp,
+            isMine = true,
+            status = DeliveryStatus.SENDING
+        )
+        _messages.value = _messages.value + localMsg
+
+        broadcastPayload(payloadObj, msgId)
+    }
+
+    // -------------------------------------------------------------------------
+    // Direct SOS Pipeline (Internet First -> Multi-Hop Offline Mesh Fallback)
+    // -------------------------------------------------------------------------
+
+    fun triggerEmergencySos(
+        customMessage: String? = null,
+        lat: Double = 12.9716,
+        lon: Double = 77.5946
+    ) {
+        val msgId = "SOS-${System.currentTimeMillis()}-${Random.nextInt(100, 999)}"
+        val sosText = customMessage ?: "EMERGENCY SOS: Citizen in distress! Immediate assistance required at ($lat, $lon)."
+        val isOnline = networkMonitor.isInternetAvailable.value
+
+        _sosTrackingState.value = SosTrackingState(
+            stage = if (isOnline) SosStage.SENDING_DIRECT else SosStage.BROADCASTING_MESH,
+            messageId = msgId,
+            messageText = sosText,
+            latitude = lat,
+            longitude = lon,
+            hopCount = 0,
+            timestamp = System.currentTimeMillis(),
+            statusDetail = if (isOnline) "Direct Internet detected. Dispatching to Cloud Backend..." else "No cellular/internet. Broadcasting across offline mesh peers..."
+        )
+
+        if (isOnline) {
+            coroutineScope.launch {
+                val success = postSosToBackendInternal(msgId, sosText, lat, lon, localDeviceName)
+                if (success) {
+                    _sosTrackingState.value = _sosTrackingState.value.copy(
+                        stage = SosStage.OFFICIALS_ACKNOWLEDGED,
+                        statusDetail = "✅ Delivered directly to Cloud Backend & Disaster Dashboard!"
+                    )
+                } else {
+                    _sosTrackingState.value = _sosTrackingState.value.copy(
+                        stage = SosStage.BROADCASTING_MESH,
+                        statusDetail = "Cloud connection failed. Falling back to multi-hop offline mesh..."
+                    )
+                    broadcastSosOverMesh(msgId, sosText, lat, lon)
+                }
+            }
+        } else {
+            broadcastSosOverMesh(msgId, sosText, lat, lon)
+        }
+    }
+
+    private fun broadcastSosOverMesh(msgId: String, text: String, lat: Double, lon: Double) {
+        val payloadObj = NearbyMessagePayload(
+            id = msgId,
+            senderId = localDeviceName,
+            senderName = localDeviceName,
+            type = MessageType.SOS,
+            content = text,
+            timestamp = System.currentTimeMillis(),
+            hops = 0,
+            maxHops = 5,
+            latitude = lat,
+            longitude = lon
+        )
+
+        bufferedPackets.add(payloadObj)
+
+        val localMsg = NearbyMessage(
+            id = msgId,
+            senderId = localDeviceName,
+            senderName = localDeviceName,
+            type = MessageType.SOS,
+            content = text,
+            timestamp = System.currentTimeMillis(),
+            isMine = true,
+            status = DeliveryStatus.SENDING
+        )
+        _messages.value = _messages.value + localMsg
+
+        broadcastPayload(payloadObj, msgId)
+    }
+
+    private fun broadcastPayload(payloadObj: NearbyMessagePayload, msgId: String) {
+        try {
+            val jsonStr = jsonFormatter.encodeToString(payloadObj)
+            val bytes = jsonStr.toByteArray(StandardCharsets.UTF_8)
+            val payload = Payload.fromBytes(bytes)
+
+            for (ep in connectedEndpoints) {
+                connectionsClient.sendPayload(ep, payload)
+            }
+            _sentMessageCount.value += 1
+            _totalBytesTransferred.value += bytes.size
+            Log.i(TAG, "Broadcasted payload $msgId to ${connectedEndpoints.size} peers.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Serialization/broadcast error", e)
+        }
+    }
+
+    private fun sendPayloadToEndpoint(endpointId: String, payloadObj: NearbyMessagePayload) {
+        try {
+            val jsonStr = jsonFormatter.encodeToString(payloadObj)
+            val bytes = jsonStr.toByteArray(StandardCharsets.UTF_8)
+            connectionsClient.sendPayload(endpointId, Payload.fromBytes(bytes))
+            Log.i(TAG, "Sent payload ${payloadObj.id} to $endpointId")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending payload to $endpointId: ${e.message}")
+        }
+    }
+
+    private fun forwardPacket(incoming: NearbyMessagePayload, originEp: String) {
+        val forwardPayload = incoming.copy(hops = incoming.hops + 1)
+        try {
+            val jsonStr = jsonFormatter.encodeToString(forwardPayload)
+            val bytes = jsonStr.toByteArray(StandardCharsets.UTF_8)
+            val payload = Payload.fromBytes(bytes)
+
+            for (ep in connectedEndpoints) {
+                if (ep != originEp) {
+                    connectionsClient.sendPayload(ep, payload)
+                    Log.i(TAG, "Forwarded packet ${incoming.id} to peer $ep (hop ${forwardPayload.hops})")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Forwarding error: ${e.message}")
+        }
+    }
+
+    private fun broadcastGatewayAck(refMsgId: String) {
+        val ackPayload = NearbyMessagePayload(
+            id = "ACK-${System.currentTimeMillis()}-${Random.nextInt(100, 999)}",
+            senderId = localDeviceName,
+            senderName = localDeviceName,
+            type = MessageType.GATEWAY_ACK,
+            content = "CONFIRMED_DELIVERED_TO_BACKEND",
+            timestamp = System.currentTimeMillis(),
+            refId = refMsgId,
+            hops = 0,
+            maxHops = 5
+        )
+        try {
+            val jsonStr = jsonFormatter.encodeToString(ackPayload)
+            val bytes = jsonStr.toByteArray(StandardCharsets.UTF_8)
+            val payload = Payload.fromBytes(bytes)
+
+            for (ep in connectedEndpoints) {
+                connectionsClient.sendPayload(ep, payload)
+            }
+            Log.i(TAG, "Dispatched GATEWAY_ACK for SOS $refMsgId to all ${connectedEndpoints.size} peers.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending GATEWAY_ACK: ${e.message}")
+        }
+    }
+
+    private fun postSosToBackendInternal(
+        msgId: String,
+        message: String,
+        lat: Double,
+        lon: Double,
+        originDeviceId: String
+    ): Boolean {
+        return try {
+            val body = JSONObject().apply {
+                put("message_id", msgId)
+                put("message", message)
+                put("severity", "CRITICAL")
+                put("latitude", lat)
+                put("longitude", lon)
+                put("origin_device_id", originDeviceId)
+            }
+
+            val url = URL(BACKEND_URL)
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json; utf-8")
+                setRequestProperty("Accept", "application/json")
+                doOutput = true
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+
+            conn.outputStream.use { os: OutputStream ->
+                val input = body.toString().toByteArray(StandardCharsets.UTF_8)
+                os.write(input, 0, input.size)
+            }
+
+            val code = conn.responseCode
+            Log.i(TAG, "⚡ CLOUD SOS DISPATCH RESULT: HTTP $code for $msgId")
+            code in 200..201
+        } catch (e: Exception) {
+            Log.e(TAG, "HTTP error posting SOS to backend: ${e.message}")
+            false
+        }
+    }
+
+    fun dismissSosTracking() {
+        _sosTrackingState.value = SosTrackingState()
+    }
+}
