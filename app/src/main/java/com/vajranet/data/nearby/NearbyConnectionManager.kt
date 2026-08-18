@@ -213,28 +213,24 @@ class NearbyConnectionManager private constructor(
             if (!isAlreadyConnected && !pendingConnections.contains(endpointId)) {
                 val now = System.currentTimeMillis()
                 val lastAttempt = lastAttemptTimes[endpointId]
-                if (lastAttempt == null || (now - lastAttempt) > 4000) {
-                    // Tie-breaker by hash so one side initiates first, but doesn't block manual connection
-                    val shouldAutoInitiate = localDeviceName.compareTo(peerInfo.userId) > 0
-                    if (shouldAutoInitiate) {
-                        try {
-                            pendingConnections.add(endpointId)
-                            lastAttemptTimes[endpointId] = now
-                            _discoveredDevices.value = _discoveredDevices.value.map {
-                                if (it.endpointId == endpointId) it.copy(isConnecting = true) else it
-                            }
-                            Log.i(TAG, "Auto-Initiator: requesting connection to $endpointId (${peerInfo.displayName})")
-                            connectionsClient.requestConnection(getAdvertisingEndpointName(), endpointId, connectionLifecycleCallback)
-                                .addOnFailureListener { e ->
-                                    pendingConnections.remove(endpointId)
-                                    _discoveredDevices.value = _discoveredDevices.value.map {
-                                        if (it.endpointId == endpointId) it.copy(isConnecting = false) else it
-                                    }
-                                    Log.w(TAG, "Auto connection failed to $endpointId: ${e.message}")
-                                }
-                        } catch (e: Exception) {
-                            pendingConnections.remove(endpointId)
+                if (lastAttempt == null || (now - lastAttempt) > 3000) {
+                    try {
+                        pendingConnections.add(endpointId)
+                        lastAttemptTimes[endpointId] = now
+                        _discoveredDevices.value = _discoveredDevices.value.map {
+                            if (it.endpointId == endpointId) it.copy(isConnecting = true) else it
                         }
+                        Log.i(TAG, "Auto-Initiator: requesting connection to $endpointId (${peerInfo.displayName})")
+                        connectionsClient.requestConnection(getAdvertisingEndpointName(), endpointId, connectionLifecycleCallback)
+                            .addOnFailureListener { e ->
+                                pendingConnections.remove(endpointId)
+                                _discoveredDevices.value = _discoveredDevices.value.map {
+                                    if (it.endpointId == endpointId) it.copy(isConnecting = false) else it
+                                }
+                                Log.w(TAG, "Auto connection request failed for $endpointId: ${e.message}")
+                            }
+                    } catch (e: Exception) {
+                        pendingConnections.remove(endpointId)
                     }
                 }
             }
@@ -257,7 +253,7 @@ class NearbyConnectionManager private constructor(
             val peerInfo = parseEndpointName(rawName)
             endpointNames[endpointId] = peerInfo.displayName
             Log.i(TAG, "Connection initiated by: $endpointId (${peerInfo.displayName}). Auto-accepting.")
-            
+
             _connectionState.value = ConnectionState.CONNECTING
             _discoveredDevices.value = _discoveredDevices.value.map {
                 if (it.endpointId == endpointId) it.copy(
@@ -577,7 +573,7 @@ class NearbyConnectionManager private constructor(
     }
 
     // -------------------------------------------------------------------------
-    // Direct SOS Pipeline (Internet First -> Multi-Hop Offline Mesh Fallback)
+    // Dual-Channel SOS Pipeline (Instant Mesh Broadcast + Cloud Dispatch)
     // -------------------------------------------------------------------------
 
     fun triggerEmergencySos(
@@ -585,39 +581,46 @@ class NearbyConnectionManager private constructor(
         lat: Double = 12.9716,
         lon: Double = 77.5946
     ) {
+        val validLat = if (lat != 0.0) lat else 12.9716
+        val validLon = if (lon != 0.0) lon else 77.5946
         val msgId = "SOS-${System.currentTimeMillis()}-${Random.nextInt(100, 999)}"
-        val sosText = customMessage ?: "EMERGENCY SOS: Citizen in distress! Immediate assistance required at ($lat, $lon)."
+        val sosText = customMessage ?: "EMERGENCY SOS: Citizen in distress! Immediate assistance required at ($validLat, $validLon)."
         val isOnline = networkMonitor.isInternetAvailable.value
+
+        // Ensure active mesh discovery and advertising are running
+        startAdvertisingAndDiscovery()
 
         _sosTrackingState.value = SosTrackingState(
             stage = if (isOnline) SosStage.SENDING_DIRECT else SosStage.BROADCASTING_MESH,
             messageId = msgId,
             messageText = sosText,
-            latitude = lat,
-            longitude = lon,
+            latitude = validLat,
+            longitude = validLon,
             hopCount = 0,
             timestamp = System.currentTimeMillis(),
-            statusDetail = if (isOnline) "Direct Internet detected. Dispatching to Cloud Backend..." else "No cellular/internet. Broadcasting across offline mesh peers..."
+            statusDetail = if (isOnline) "Internet detected. Dispatching directly to Disaster Dashboard & broadcasting to mesh..." else "Broadcasting distress beacon across offline mesh peers..."
         )
 
-        if (isOnline) {
-            coroutineScope.launch {
-                val success = postSosToBackendInternal(msgId, sosText, lat, lon, localDeviceName)
-                if (success) {
-                    _sosTrackingState.value = _sosTrackingState.value.copy(
-                        stage = SosStage.OFFICIALS_ACKNOWLEDGED,
-                        statusDetail = "✅ Delivered directly to Cloud Backend & Disaster Dashboard!"
-                    )
-                } else {
+        // 1. ALWAYS broadcast over mesh to any connected or newly discovered peers immediately
+        broadcastSosOverMesh(msgId, sosText, validLat, validLon)
+
+        // 2. Concurrently attempt Cloud Backend dispatch
+        coroutineScope.launch {
+            val success = postSosToBackendInternal(msgId, sosText, validLat, validLon, localDeviceName)
+            if (success) {
+                _sosTrackingState.value = _sosTrackingState.value.copy(
+                    stage = SosStage.OFFICIALS_ACKNOWLEDGED,
+                    statusDetail = "✅ Delivered directly to Disaster Backend & Dashboard!"
+                )
+                broadcastGatewayAck(msgId)
+            } else {
+                if (isOnline) {
                     _sosTrackingState.value = _sosTrackingState.value.copy(
                         stage = SosStage.BROADCASTING_MESH,
-                        statusDetail = "Cloud connection failed. Falling back to multi-hop offline mesh..."
+                        statusDetail = "Direct cloud dispatch pending. Multi-hop offline mesh active..."
                     )
-                    broadcastSosOverMesh(msgId, sosText, lat, lon)
                 }
             }
-        } else {
-            broadcastSosOverMesh(msgId, sosText, lat, lon)
         }
     }
 
@@ -751,8 +754,8 @@ class NearbyConnectionManager private constructor(
                 setRequestProperty("Content-Type", "application/json; utf-8")
                 setRequestProperty("Accept", "application/json")
                 doOutput = true
-                connectTimeout = 8000
-                readTimeout = 8000
+                connectTimeout = 15000
+                readTimeout = 15000
             }
 
             conn.outputStream.use { os: OutputStream ->

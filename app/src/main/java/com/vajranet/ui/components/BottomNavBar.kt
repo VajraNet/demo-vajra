@@ -54,7 +54,7 @@ fun BottomNavBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .height(56.dp)
+            .height(60.dp)
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
             .padding(horizontal = 6.dp),
@@ -75,7 +75,7 @@ fun BottomNavBar(
                 if (item.isSpecial) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(if (isSelected) PrimaryRed else MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
@@ -84,7 +84,7 @@ fun BottomNavBar(
                             imageVector = item.icon,
                             contentDescription = item.label,
                             tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 } else {
@@ -92,7 +92,7 @@ fun BottomNavBar(
                         imageVector = item.icon,
                         contentDescription = item.label,
                         tint = if (isSelected) PrimaryRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -100,7 +100,7 @@ fun BottomNavBar(
 
                 Text(
                     text = item.label,
-                    fontSize = 10.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                 )

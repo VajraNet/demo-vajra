@@ -68,41 +68,34 @@ fun StatusCard(
         label = "alpha"
     )
 
-    val (statusColor, statusText, statusSubtext) = when (connectionState) {
-        ConnectionState.IDLE -> Triple(
+    val (statusColor, statusText) = when (connectionState) {
+        ConnectionState.IDLE -> Pair(
             MaterialTheme.colorScheme.onSurfaceVariant,
-            "MESH ENGINE STANDBY",
-            "Initializing radio mesh channels..."
+            "MESH ENGINE STANDBY"
         )
-        ConnectionState.SEARCHING -> Triple(
+        ConnectionState.SEARCHING -> Pair(
             StatusAmber,
-            "SEARCHING FOR MESH NODES",
-            "Broadcasting ID: $userId over radio mesh"
+            "SEARCHING FOR MESH NODES"
         )
-        ConnectionState.DEVICE_FOUND -> Triple(
+        ConnectionState.DEVICE_FOUND -> Pair(
             StatusAmber,
-            "PEERS DETECTED NEARBY",
-            "Ready to establish direct peer connection"
+            "PEERS DETECTED NEARBY"
         )
-        ConnectionState.CONNECTING -> Triple(
+        ConnectionState.CONNECTING -> Pair(
             StatusAmber,
-            "CONNECTING TO PEER...",
-            "Negotiating secure P2P encryption keys"
+            "CONNECTING TO PEER..."
         )
-        ConnectionState.CONNECTED -> Triple(
+        ConnectionState.CONNECTED -> Pair(
             StatusGreen,
-            "MESH LINK ESTABLISHED",
-            "Connected to ${connectedDevice?.name ?: "Remote Peer"}"
+            "MESH LINK ESTABLISHED"
         )
-        ConnectionState.DISCONNECTED -> Triple(
+        ConnectionState.DISCONNECTED -> Pair(
             MaterialTheme.colorScheme.onSurfaceVariant,
-            "DISCONNECTED",
-            "Attempting automatic reconnect..."
+            "DISCONNECTED"
         )
-        ConnectionState.ERROR -> Triple(
+        ConnectionState.ERROR -> Pair(
             PrimaryRed,
-            "RADIO ERROR",
-            "Tap to restart Nearby radio engine"
+            "RADIO ERROR"
         )
     }
 
@@ -116,7 +109,7 @@ fun StatusCard(
         VictimNetworkStatus.CELLULAR_NO_INTERNET -> Quadruple(
             StatusAmber,
             "CELLULAR (NO INTERNET)",
-            "Cellular carrier connected, but data packets cannot reach internet",
+            "Cellular connected, but data packets cannot reach internet",
             Icons.Default.SignalCellularConnectedNoInternet0Bar
         )
         VictimNetworkStatus.NO_CELLULAR_NO_INTERNET -> Quadruple(
@@ -146,7 +139,7 @@ fun StatusCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .size(11.dp)
                             .clip(CircleShape)
                             .background(statusColor)
                             .alpha(if (connectionState == ConnectionState.SEARCHING || connectionState == ConnectionState.CONNECTING) pulseAlpha else 1f)
@@ -154,7 +147,7 @@ fun StatusCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = statusText,
-                        fontSize = 11.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = statusColor,
                         letterSpacing = 0.5.sp
@@ -167,26 +160,26 @@ fun StatusCard(
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = if (isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryFull,
                         contentDescription = null,
                         tint = if (batteryPercentage > 20) StatusGreen else PrimaryRed,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "$batteryPercentage%",
-                        fontSize = 10.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Connectivity Status Box
             Row(
@@ -195,28 +188,28 @@ fun StatusCard(
                     .clip(RoundedCornerShape(8.dp))
                     .background(netColor.copy(alpha = 0.12f))
                     .border(1.dp, netColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = netIcon,
                     contentDescription = null,
                     tint = netColor,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(19.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(9.dp))
                 Column {
                     Text(
                         text = netLabel,
-                        fontSize = 10.5.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = netColor
                     )
                     Text(
                         text = netSubtext,
-                        fontSize = 9.5.sp,
+                        fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 13.sp
+                        lineHeight = 15.sp
                     )
                 }
             }
@@ -224,8 +217,9 @@ fun StatusCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "User ID: $userId",
-                fontSize = 11.sp,
+                text = "Device ID: $userId",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

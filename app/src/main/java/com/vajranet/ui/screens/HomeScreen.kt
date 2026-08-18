@@ -26,12 +26,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalHospital
-import androidx.compose.material.icons.filled.NightShelter
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,8 +73,8 @@ fun HomeScreen(
     userId: String,
     victimNetworkStatus: VictimNetworkStatus,
     batteryPercentage: Int,
-    isCharging: Boolean,
-    isInternetAvailable: Boolean,
+    isCharging: Boolean = false,
+    isInternetAvailable: Boolean = false,
     onDirectSosClick: () -> Unit,
     onDirectSmsClick: () -> Unit,
     onFindSheltersClick: () -> Unit,
@@ -108,20 +108,22 @@ fun HomeScreen(
                             painter = painterResource(id = R.drawable.vajranet_logo),
                             contentDescription = "VajraNet Logo",
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(34.dp)
                                 .clip(RoundedCornerShape(8.dp))
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
                                 "VAJRANET",
-                                fontSize = 14.5.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                letterSpacing = 0.5.sp
                             )
                             Text(
                                 "DISASTER RESPONSE NETWORK",
-                                fontSize = 8.5.sp,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -132,8 +134,8 @@ fun HomeScreen(
                     IconButton(
                         onClick = onDirectSmsClick,
                         modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(34.dp)
+                            .padding(end = 6.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(StatusAmber.copy(alpha = 0.2f))
                             .border(1.dp, StatusAmber.copy(alpha = 0.6f), CircleShape)
@@ -142,7 +144,7 @@ fun HomeScreen(
                             painterResource(id = android.R.drawable.stat_notify_chat),
                             contentDescription = "Send Direct SMS",
                             tint = StatusAmber,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -151,7 +153,7 @@ fun HomeScreen(
                         onClick = onDirectSosClick,
                         modifier = Modifier
                             .padding(end = 6.dp)
-                            .size(34.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(PrimaryRed)
                     ) {
@@ -159,7 +161,7 @@ fun HomeScreen(
                             Icons.Default.Warning,
                             contentDescription = "Emergency SOS",
                             tint = Color.White,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 },
@@ -171,8 +173,8 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 StatusCard(
@@ -190,19 +192,19 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp),
+                        .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         modifier = Modifier
-                            .size((144 * glowScale).dp)
+                            .size((152 * glowScale).dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.radialGradient(
                                     listOf(PrimaryRed, PrimaryRedDark, MessageSosBg)
                                 )
                             )
-                            .border(3.dp, PrimaryRed, CircleShape)
+                            .border(3.5.dp, PrimaryRed, CircleShape)
                             .clickable { onDirectSosClick() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -211,28 +213,30 @@ fun HomeScreen(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = "SOS",
                                 tint = Color.White,
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(42.dp)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = "EMERGENCY SOS",
-                                fontSize = 13.5.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
                                 letterSpacing = 0.5.sp
                             )
                             Text(
                                 text = if (isInternetAvailable) "CLOUD + MESH" else "OFFLINE MESH",
-                                fontSize = 9.5.sp,
-                                color = Color.White.copy(alpha = 0.85f)
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.9f)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Tap to broadcast distress signal across offline mesh & cloud gateway",
-                        fontSize = 10.5.sp,
+                        text = "Tap to broadcast distress beacon across offline mesh & cloud gateway",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
@@ -243,7 +247,7 @@ fun HomeScreen(
             item {
                 Text(
                     text = "EMERGENCY SERVICES",
-                    fontSize = 10.5.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     letterSpacing = 0.5.sp
@@ -251,58 +255,58 @@ fun HomeScreen(
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ServiceActionCard(
-                            title = "1. Find Shelters",
-                            subtitle = "Verified evacuation points",
-                            icon = Icons.Default.NightShelter,
-                            color = StatusGreen,
-                            modifier = Modifier.weight(1f),
-                            onClick = onFindSheltersClick
-                        )
-                        ServiceActionCard(
-                            title = "2. Hospitals & ICU",
-                            subtitle = "Bed availability & oxygen",
-                            icon = Icons.Default.LocalHospital,
-                            color = Color(0xFF06B6D4),
-                            modifier = Modifier.weight(1f),
-                            onClick = onHospitalsClick
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ServiceActionCard(
-                            title = "3. Relief Depots",
-                            subtitle = "Drinking water, food, kits",
-                            icon = Icons.Default.Widgets,
-                            color = StatusAmber,
-                            modifier = Modifier.weight(1f),
-                            onClick = onReliefDepotsClick
-                        )
-                        ServiceActionCard(
-                            title = "4. Report Hazards",
-                            subtitle = "Photo: Floods, fires, roads",
-                            icon = Icons.Default.ReportProblem,
-                            color = PrimaryRed,
-                            modifier = Modifier.weight(1f),
-                            onClick = onReportHazardClick
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ActionCard(
+                        title = "Shelters",
+                        subtitle = "Find safe evacuation camps",
+                        icon = Icons.Default.Home,
+                        iconTint = StatusGreen,
+                        onClick = onFindSheltersClick,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ActionCard(
+                        title = "Hospitals",
+                        subtitle = "ICU & blood availability",
+                        icon = Icons.Default.LocalHospital,
+                        iconTint = PrimaryRed,
+                        onClick = onHospitalsClick,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
-            // Emergency Speed Dial
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ActionCard(
+                        title = "Relief Depots",
+                        subtitle = "Food, water & ration distribution",
+                        icon = Icons.Default.VolunteerActivism,
+                        iconTint = StatusAmber,
+                        onClick = onReliefDepotsClick,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ActionCard(
+                        title = "Report Hazard",
+                        subtitle = "Broadcast flood/fire incident",
+                        icon = Icons.Default.ReportProblem,
+                        iconTint = PrimaryRed,
+                        onClick = onReportHazardClick,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Quick Helplines
             item {
                 Text(
-                    text = "ONE-TAP EMERGENCY DIALERS",
-                    fontSize = 10.5.sp,
+                    text = "CRITICAL HELPLINES",
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     letterSpacing = 0.5.sp
@@ -310,39 +314,46 @@ fun HomeScreen(
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DialButton("112", "National Emergency", Modifier.weight(1f)) { onDialEmergencyNumber("112") }
-                        DialButton("1078", "NDRF Rescue Ops", Modifier.weight(1f)) { onDialEmergencyNumber("1078") }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DialButton("1070", "Disaster Control", Modifier.weight(1f)) { onDialEmergencyNumber("1070") }
-                        DialButton("102", "Ambulance Wing", Modifier.weight(1f)) { onDialEmergencyNumber("102") }
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HelplinePill(
+                        label = "112 National ERSS",
+                        phone = "112",
+                        onDial = { onDialEmergencyNumber("112") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HelplinePill(
+                        label = "1078 NDRF HQ",
+                        phone = "1078",
+                        onDial = { onDialEmergencyNumber("1078") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HelplinePill(
+                        label = "108 Ambulance",
+                        phone = "108",
+                        onDial = { onDialEmergencyNumber("108") },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
             item {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(70.dp))
             }
         }
     }
 }
 
 @Composable
-private fun ServiceActionCard(
+private fun ActionCard(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    color: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    iconTint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Card(
         modifier = modifier
@@ -353,69 +364,77 @@ private fun ServiceActionCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier.padding(10.dp)
+            modifier = Modifier.padding(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(color.copy(alpha = 0.15f)),
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(iconTint.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = icon, contentDescription = title, tint = color, modifier = Modifier.size(17.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = title,
-                fontSize = 12.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-
             Spacer(modifier = Modifier.height(2.dp))
-
             Text(
                 text = subtitle,
-                fontSize = 10.sp,
+                fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 13.sp
+                lineHeight = 15.sp
             )
         }
     }
 }
 
 @Composable
-private fun DialButton(
-    number: String,
+private fun HelplinePill(
     label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    phone: String,
+    onDial: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(
+    Card(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .clickable { onDial() },
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column {
-            Text(
-                text = number,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = StatusGreen
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Call,
+                contentDescription = null,
+                tint = StatusGreen,
+                modifier = Modifier.size(15.dp)
             )
-            Text(
-                text = label,
-                fontSize = 9.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Column {
+                Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
-        Icon(Icons.Default.Phone, contentDescription = "Dial", tint = StatusGreen, modifier = Modifier.size(14.dp))
     }
 }

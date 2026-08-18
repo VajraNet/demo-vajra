@@ -70,7 +70,7 @@ fun DeviceItem(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
@@ -79,7 +79,7 @@ fun DeviceItem(
                             imageVector = Icons.Default.PermDeviceInformation,
                             contentDescription = null,
                             tint = if (device.isConnected) StatusGreen else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -88,13 +88,14 @@ fun DeviceItem(
                     Column {
                         Text(
                             text = device.name,
-                            fontSize = 13.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (device.isConnected) "Linked Peer • Ready to Chat" else if (device.isConnecting) "Handshaking..." else "Discovered Mesh Peer",
-                            fontSize = 10.5.sp,
+                            fontSize = 12.sp,
+                            fontWeight = if (device.isConnected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (device.isConnected) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -106,11 +107,11 @@ fun DeviceItem(
                             onClick = onOpenChatClick,
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.height(36.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Chat Now", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Chat Now", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                     device.isConnecting -> {
@@ -119,15 +120,15 @@ fun DeviceItem(
                             enabled = false,
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.height(36.dp)
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
+                                modifier = Modifier.size(14.dp),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 strokeWidth = 2.dp
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Pairing...", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Pairing...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     else -> {
@@ -135,15 +136,15 @@ fun DeviceItem(
                             onClick = { onConnectClick(device) },
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryRed),
-                            modifier = Modifier.height(32.dp)
+                            modifier = Modifier.height(36.dp)
                         ) {
-                            Text("Connect", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Connect", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Peer Device Triage Info (Battery + Network state)
             Row(
@@ -151,20 +152,20 @@ fun DeviceItem(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(netIcon, contentDescription = null, tint = netColor, modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(netLabel, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = netColor)
+                    Icon(netIcon, contentDescription = null, tint = netColor, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(netLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = netColor)
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.BatteryFull, contentDescription = null, tint = batColor, modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("${device.batteryPercentage}%", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Icon(Icons.Default.BatteryFull, contentDescription = null, tint = batColor, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("${device.batteryPercentage}%", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

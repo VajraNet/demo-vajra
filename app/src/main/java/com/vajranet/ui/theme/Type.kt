@@ -28,32 +28,42 @@ val Typography = Typography(
     headlineLarge = TextStyle(
         fontFamily = OpenSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
+        fontSize = 24.sp,
         letterSpacing = 0.5.sp
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = OpenSansFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp
     ),
     titleLarge = TextStyle(
         fontFamily = OpenSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 18.sp
+        fontSize = 19.sp
     ),
     titleMedium = TextStyle(
         fontFamily = OpenSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp
+        fontSize = 16.5.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = OpenSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.sp
+        fontSize = 16.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = OpenSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp
+        fontSize = 14.5.sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = OpenSansFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp
     ),
     labelSmall = TextStyle(
         fontFamily = OpenSansFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp
+        fontSize = 12.sp
     )
 )

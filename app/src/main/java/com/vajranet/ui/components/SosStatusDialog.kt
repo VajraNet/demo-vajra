@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,7 +87,7 @@ fun SosStatusDialog(
                         .clip(RoundedCornerShape(20.dp))
                         .background(PrimaryRed.copy(alpha = 0.15f))
                         .border(1.dp, PrimaryRed.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -95,13 +95,13 @@ fun SosStatusDialog(
                         contentDescription = null,
                         tint = PrimaryRed,
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(18.dp)
                             .alpha(pulseAlpha)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     Text(
-                        text = "🚨 LIVE SOS PACKET PIPELINE",
-                        fontSize = 11.sp,
+                        text = "LIVE SOS PIPELINE",
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryRed,
                         letterSpacing = 0.5.sp
@@ -112,14 +112,15 @@ fun SosStatusDialog(
 
                 Text(
                     text = "Distress Signal Dispatch",
-                    fontSize = 18.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
                 Text(
                     text = trackingState.statusDetail,
-                    fontSize = 12.sp,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -142,7 +143,7 @@ fun SosStatusDialog(
                     PipelineStep(
                         stepNumber = "1",
                         title = "Beacon Emitted",
-                        subtitle = "GPS: (${trackingState.latitude}, ${trackingState.longitude})",
+                        subtitle = "GPS: (${String.format("%.4f", trackingState.latitude)}, ${String.format("%.4f", trackingState.longitude)})",
                         isCompleted = currentStage != SosStage.IDLE,
                         isActive = currentStage == SosStage.SENDING_DIRECT
                     )
@@ -172,32 +173,32 @@ fun SosStatusDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 // Actions
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
                         onClick = onSendSmsClick,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = ButtonDefaults.outlinedButtonBorder(true).copy(brush = androidx.compose.ui.graphics.SolidColor(StatusAmber)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusAmber)
                     ) {
-                        Icon(Icons.Default.Message, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Send Native SMS to Trusted Contacts", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
                         onClick = onDismiss,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryRed)
                     ) {
-                        Text("Keep Relaying in Background", fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Keep Relaying in Background", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
             }
@@ -219,7 +220,7 @@ private fun PipelineStep(
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(30.dp)
                 .clip(CircleShape)
                 .background(
                     when {
@@ -231,11 +232,11 @@ private fun PipelineStep(
             contentAlignment = Alignment.Center
         ) {
             if (isCompleted) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
             } else if (isActive) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
             } else {
-                Text(stepNumber, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stepNumber, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -244,13 +245,13 @@ private fun PipelineStep(
         Column {
             Text(
                 text = title,
-                fontSize = 13.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isCompleted || isActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = subtitle,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = if (isCompleted) StatusGreen else if (isActive) StatusAmber else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

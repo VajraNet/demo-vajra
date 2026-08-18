@@ -31,9 +31,9 @@ class SessionManager(context: Context) {
     fun isLoggedIn(): Boolean = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
 
     /**
-     * Dark/Light mode theme state
+     * Dark/Light mode theme state (Light mode is default)
      */
-    fun isDarkMode(): Boolean = prefs.getBoolean(KEY_IS_DARK_MODE, true)
+    fun isDarkMode(): Boolean = prefs.getBoolean(KEY_IS_DARK_MODE, false)
 
     fun setDarkMode(isDark: Boolean) {
         prefs.edit().putBoolean(KEY_IS_DARK_MODE, isDark).apply()
